@@ -1,0 +1,11 @@
+[package]
+name = "wizball"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+macroquad = "=0.4.16"
+
+[profile.release]
+lto = true
+strip = true
