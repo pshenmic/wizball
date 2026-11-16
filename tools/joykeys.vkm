@@ -17,3 +17,26 @@ Left    -2 4
 Right   -2 5
 !UNDEF f
 f       -2 0
+# Keyset A (control port 1) alternative: IJKL + G fire. Wizball's player menu
+# designates the active port by whichever port's FIRE starts the game, so both
+# ports must be drivable (docs: "JOYSTICK 1 (PORT DESIGNATED BY PRESSING FIRE)").
+!UNDEF i
+!UNDEF j
+!UNDEF k
+!UNDEF l
+!UNDEF g
+i       -1 7
+k       -1 2
+j       -1 4
+l       -1 5
+g       -1 0
+# Host Escape is swallowed by GTK3 before VICE sees it on macOS 26, so the
+# crack docs screen's RUN/STOP is also reachable via host Tab (row 7 col 7).
+# !UNDEF first: the stock map defines Tab as the CBM key and the FIRST matching
+# entry wins (keyb_find_in_keyconvtab), so a plain redefinition is shadowed.
+!UNDEF Tab
+Tab     7 7 8
+# F13/F14 are absent from the stock map (no shadowing): F13 = SPACE (probe
+# that this file loads at all), F14 = RUN/STOP (reliable start key).
+F13     7 4 8
+F14     7 7 8
