@@ -153,8 +153,9 @@ Sources: Wikipedia, C64-Wiki, original Ocean manual (c64.com), lemon64 doc.
      scrolls, so overlapping frames cover the full landscape pixel data),
      every enemy/bubble type, HUD/shop icons, cauldrons, bonus wave, lair,
      ending, game over.
-   - Audio recordings (VICE WAV output) of every tune and SFX for
-     transcription.
+   - Audio: cycle-stamped SID-write logs (VICE dump device) as the
+     note-exact transcription source (user-approved 2026-11-17, audio
+     equivalent of pixel tracing), plus WAV recordings for A/B verification.
    - Measurements: bounce cadence, scroll speed, sprite sizes, colors.
 2. Trace captures into pixel-exact PNG assets (sprites, font, terrain strips
    stitched from scroll frames). This is tracing reference output, not

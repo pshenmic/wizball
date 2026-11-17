@@ -16,8 +16,8 @@
 
 - macroquad **0.4.16** is the only Rust dependency. Python tools: stdlib only.
 - Internal resolution **320×200**, C64 16-color palette, **fixed 50 Hz** simulation (accumulator loop), nearest-neighbor **integer** upscaling, letterboxed.
-- **Pixel-exact art**: every sprite/terrain/font pixel traced from VICE captures. No extraction of code/graphics/music bytes from the d64 or from emulator memory.
-- Audio: SID-style synthesis rendered to **mono 22.05 kHz** PCM WAV in memory; no samples from the original.
+- **Pixel-exact art**: every sprite/terrain/font pixel traced from VICE captures. No extraction of code/graphics bytes from the d64 or from emulator memory. **Exception (user-approved 2026-11-17):** cycle-stamped SID-write logs from VICE's dump device are approved music reference data (the audio equivalent of pixel tracing) — position/timing register reads for measurements are likewise permitted.
+- Audio: SID-style synthesis rendered to **mono 22.05 kHz** PCM WAV in memory; no samples from the original. Tunes/SFX transcribed note-exact from SID logs, A/B-verified against VICE WAV recordings.
 - Deliverable builds: `cargo build --release` (mac) and `cargo build --release --target x86_64-pc-windows-gnu` (single exe, assets embedded).
 - No mocks/placeholders in the product path. `cargo clippy` clean. All UI text English.
 - Reference material lives in `reference/` (never shipped, never embedded). Shipped assets live in `assets/`.
@@ -286,7 +286,7 @@ With consts from measurements: ball at ground with vy=0 → after `step_ball` it
 - Modify: `src/main.rs` (start title/game music, hook SFX events)
 
 **Interfaces:**
-- Consumes: reference WAVs (`reference/title_tune.wav`, `reference/game_tune.wav`, SFX captured as needed), macroquad audio (`load_sound_from_bytes`, `play_sound`, `play_sound_once`, `PlaySoundParams`).
+- Consumes: **SID-write logs** (`reference/sid_*.log`, cycle-stamped `<cycle> <reg> <value>` lines from VICE's dump device — user-approved note-exact reference), reference WAVs (`reference/title_tune.wav`, `reference/game_tune.wav`) for A/B verification, macroquad audio (`load_sound_from_bytes`, `play_sound`, `play_sound_once`, `PlaySoundParams`). Tooling prerequisite: capture.py keeps the dump log instead of discarding it (deferred tooling change, fold into this task).
 - Produces: `enum audio::Waveform { Pulse(f32 /*duty*/), Saw, Triangle, Noise }`; `audio::Adsr { attack, decay, sustain, release: u8 }`; `audio::Note { voice: u8, start: f32, dur: f32, freq: f32, wave: Waveform, adsr: Adsr }` (seconds, Hz; up to 3 voices mixed); `audio::render_pcm(notes: &[Note], seconds: f32) -> Vec<i16>` (mono 22_050 Hz, deterministic); `audio::wav_bytes(pcm: &[i16]) -> Vec<u8>` (valid RIFF/WAVE header); `audio::load(pcm: &[i16]) -> Sound` (via `load_sound_from_bytes(&wav_bytes(pcm))`); `audio::tunes::{title, game} -> Vec<i16>` — transcribed note sequences from the reference recordings, loopable; `enum audio::SfxId { Shoot, Hit, Collect, Death, PhaseComplete }` + `audio::sfx(id: SfxId) -> Sound` (lazily rendered + cached).
 
 - [ ] **Step 1: Write failing synth tests**
