@@ -1,14 +1,17 @@
 # VICE symbolic keymap for the Wizball capture pipeline.
-# Includes the stock GTK3 symbolic map (full C64 keyboard) and adds joystick
-# keyset 2 (control port 2, used by Wizball) on the host arrow keys + 'f'.
-# Loaded with -symkeymap. !INCLUDE pulls in the default keyboard mappings so
-# this file is a complete symbolic keymap (keyboard + joystick).
+# Includes the stock GTK3 symbolic map (full C64 keyboard) and defines two
+# joystick keysets via negative-row entries: keymap B (-2) = host arrows + 'f',
+# keymap A (-1) = IJKL + 'g'. The PORT each keyset drives is set by -joydev1/2
+# in capture.py boot(), NOT here. Wizball reads control PORT 1, and boot()
+# assigns keymap B to port 1 (-joydev1 3), so arrows steer and 'f' fires.
+# Loaded with -symkeymap (+ -keymap 2). !INCLUDE pulls in the default keyboard
+# mappings so this file is a complete symbolic keymap (keyboard + joystick).
 #
 # Input split (the crack reads different inputs on different screens):
 #  * host SPACE  -> C64 keyboard space (crack intro / docs / wiztips).
-#  * host 'f'    -> joystick keyset-2 FIRE only (player menu / gameplay).
-#    Keyboard 'f' is undefined so it cannot trigger a keyboard action.
-#  * host arrows -> joystick keyset-2 directions.
+#  * host 'f'    -> keymap-B FIRE only (player menu / gameplay). Keyboard 'f'
+#    is undefined so it cannot trigger a keyboard action.
+#  * host arrows -> keymap-B directions (verified: clears $DC01, moves ball).
 # Joystick direction values: 0 fire, 2 down, 4 left, 5 right, 7 up.
 !INCLUDE /opt/homebrew/Cellar/vice/3.10/share/vice/C64/gtk3_sym.vkm
 Up      -2 7

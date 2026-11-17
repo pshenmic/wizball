@@ -88,13 +88,15 @@ PROMPT = re.compile(rb'\([A-Z]:\$[0-9a-fA-F]{4}\)\s*$')
 KEYCODES = {'up': 126, 'down': 125, 'left': 123, 'right': 124,
             'space': 49, 'return': 36, 'fire': 3, 'runstop': 53,
             'tab': 48, 'f13': 105, 'f14': 107, 'y': 16, 'n': 45,
-            # keyset A (port 1) alternatives: IJKL directions, G fire
+            # keyset A (now on port 2) alternatives: IJKL directions, G fire
             'up1': 34, 'down1': 40, 'left1': 38, 'right1': 37, 'fire1': 5}
 # 'tab' (48) is the working RUN/STOP host key: GTK3 on macOS 26 swallows
 # Escape before VICE's keymap sees it; joykeys.vkm maps Tab -> row 7 col 7.
 # 'space' (49) = C64 keyboard space (crack intro/docs/wiztips).
-# 'fire' (3 = host 'f') = joystick keyset-2 fire only (player menu/gameplay);
-#   see tools/joykeys.vkm — keyboard 'f' is undefined so fire cannot open wiztips.
+# 'fire' (3 = host 'f') + arrows = joystick keyset B, which boot() assigns to
+#   control PORT 1 — the port Wizball actually reads for movement/fire (see
+#   boot()). Keyboard 'f' is undefined so fire cannot open wiztips.
+#   Verified end-to-end: holding 'right' clears $DC01 bit3 and drifts the ball.
 
 
 def log(msg):
@@ -313,7 +315,15 @@ def boot():
     args = ['-autostart', os.path.join(ROOT, 'Wizball.d64'),
             '-autostart-warp',
             '-remotemonitor', '-remotemonitoraddress', f'{HOST}:{PORT}',
-            '-joydev1', '2', '-joydev2', '3',
+            # Wizball reads control PORT 1 ($DC01) for movement (verified:
+            # port-1 right drifts the ball / scrolls the terrain; port-2 right
+            # does nothing). joydev value 3 = Keyset 2 = keymap B (host arrows
+            # + f, defined in joykeys.vkm); value 2 = Keyset 1 = keymap A
+            # (IJKL + g). So put keyset B on port 1: arrows steer, f = fire.
+            # (Verified against `x64sc -help`: joydev 0 none / 1 numpad /
+            # 2 Keyset 1 / 3 Keyset 2; and joyport/joystick.c keysetnum =
+            # joydev - JOYDEV_NUMPAD, IDX_A=1, IDX_B=2.)
+            '-joydev1', '3', '-joydev2', '2',
             # -keymap 2 = "symbolic (user)": REQUIRED for -symkeymap to take
             # effect. -symkeymap only sets KeymapUserSymFile, which the
             # default index 0 (stock symbolic) ignores (verified: without

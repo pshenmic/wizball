@@ -68,16 +68,25 @@ Sequence (host keys):
 5. Trainer answers (below) → high-score title ("top scores" / "one player
    two player" alternating).
 6. **F** (joystick fire) → player-select menu; **hold F ~5.5 s** → game
-   starts. A short tap does not start. The port whose FIRE starts the game
-   is the designated control port (docs: "JOYSTICK 1 (PORT DESIGNATED BY
-   PRESSING FIRE)"); F = keyset B = port 2, G = keyset A = port 1
-   (IJKL = port-1 directions).
+   starts (a short tap does not start). A further **F tap** after start drops
+   the ball onto the landscape past the brief "get ready" phase.
+7. **CONTROL PORT = PORT 1 (empirical, this round).** Although the docs say
+   "JOYSTICK 1 (PORT DESIGNATED BY PRESSING FIRE)", the movement routine
+   reads **port 1 ($DC01)**: holding right on port 1 drifts the ball / scrolls
+   the terrain, while port 2 ($DC00) right does nothing. `capture.py boot()`
+   now assigns **keyset B (host arrows + F) to port 1** via `-joydev1 3
+   -joydev2 2` (VICE joydev 3 = Keyset 2 = keymap B; verified vs `x64sc -help`
+   and joyport/joystick.c). So **arrows steer, F fires**, no runtime swap.
+   (Keyset A = IJKL + G is left on port 2; it was not needed.)
 
 In-game (docs CONTROLS page, verbatim): "Moving the joystick right puts
 right hand spin on Wizball. Moving the joystick left puts left hand spin on
 Wizball." "Pressing FIRE activates the weapons you are carrying." "[RUN/STOP]
 - Pausemode on/off". So horizontal motion is spin-induced drift, not direct
-position control.
+position control. **Fire effect (verified):** with no weapon at spawn, FIRE
+alone does nothing visible, but **FIRE + direction steers Catelite** (the cat
+companion) in 1-player mode — holding F+right moved the cat ~80 px right while
+the ball stayed centred. Working fire key = **F**.
 
 ## Trainer keys (+11, exact questions and answers used)
 
@@ -178,6 +187,13 @@ Two bounce regimes observed (both real, state-dependent):
 The remake should use the 128-frame ground bounce as the primary cycle;
 the 122-frame variant is noted for completeness.
 
+**Re-verified this fix round during VERIFIED interactive gameplay** (port-1
+input established, ball on the ground at spawn, no input): `fix2_bounce`
+260 frames, ground contacts 94 → 222, Δstopwatch = **2,515,967 = 128×19656 − 1**
+→ **128.000 frames** (±1 cycle). Ball cx constant 159.5, terrain shift 0
+(confirms no drift without input). The 128-frame canonical period is
+CONFIRMED; the 122-frame elastic variant was not re-encountered this round.
+
 ### 2. Apex height = **121 px** (±1 px)
 
 Method: same sequences. Ball bottom-y: 163 at ground contact/rest → 42 at
@@ -186,40 +202,45 @@ apex. 163 − 42 = **121 px** of rise. (Top-y travels 150 → 24 = 126 px; the
 Reported convention: rise of the ball's bottom edge above its resting
 bottom edge. The reduced elastic bounce (bounceF) rises 114 px (156 → 42).
 
-### 3. Horizontal drift at full spin = **≈ 0 px/frame — ESTIMATED (not producible)**
+### 3. Horizontal drift at full spin = **2 px/frame (MEASURED, port 1)**
 
-The ball could not be made to drift horizontally at the level-1 spawn area.
-Held-right input was verified to reach the CIA ($DC00 bit 3 clears:
-0xDF→0xD7), but produced **zero net ball displacement and zero terrain
-scroll** across every attempt:
-* spinF: 600 frames holding right (port 2), ball screen-x constant 159.5
-  (net Δ = 0.0 px; per-frame jitter ±1 px from the rotating pattern).
-* spinLong: 1200-frame attempt (stopped cleanly at 236), same null result.
-* input_test phases it_p2right (port 2, 200 fr) and it_p1right (keyset B
-  swapped to port 1 via `resset JoyDevice1/2`, 200 fr): both Δcx = 0.0.
-* it_base (no input, 120 fr): Δcx = 0.0 — the ball bounces in place.
-The ball stays at screen centre x≈159.5 (Wizball centres the ball and
-scrolls the world), so drift would appear as terrain scroll — which was
-also zero (see #4). Bound: |drift| < 1 px / 600 frames ≈ **0.002 px/frame**
-in the observed state. The docs confirm right = "right hand spin", so drift
-is spin-induced rolling that apparently only engages once the ball travels
-away from the spawn plateau; that state could not be reached via joystick
-input here (both ports, fire-tap activation, and long holds all tried).
-**ESTIMATED ≈ 0 px/frame at spawn; full-spin rolling drift unmeasured.**
+**The control port is PORT 1, not port 2.** The prior round's "zero drift"
+was a wrong-port artifact: it drove port 2 ($DC00), which Wizball does not
+read for movement. Holding right on **port 1** ($DC01 bit 3 clears
+0xFF→0xF7) spins the ball and it drifts right. Verified end-to-end (see the
+input-evidence section below).
 
-### 4. Scroll = **0 px/frame at spawn (measured); full-scroll speed unmeasured**
+Wizball keeps the ball at screen centre (cx≈159.5) and scrolls the world, so
+the ball's *screen*-x delta is 0 while drifting; its *world*-x advance equals
+the terrain scroll. The ball is a character-based soft sprite (no `$D00X`
+hardware register tracks it), so drift was measured from the cycle-stamped
+terrain scroll in the steady-state window:
 
-Method: `$D016` fine-scroll logged every frame + terrain cross-correlation.
-* `$D016` = **$C8 constant** across all 600 spinF frames (bits 0-2 = 0 →
-  no horizontal fine-scroll; bit 3 MCM=1, bit 4=0 → 38-col multicolor).
-* Terrain column-profile cross-correlation (underground strip vis y176-182
-  and low strip y168-180, below the ball): shift = **0** at every sampled
-  frame pair (spinLong). The ground-band strip (y144-156) shows only
-  transient ±28-40 px "shifts" when the ball itself passes through it —
-  ball contamination, not terrain motion.
-The level-1 spawn terrain is static; scroll engages when the ball travels
-right past the centre threshold, which could not be triggered (see #3).
-**Measured 0 px/frame at spawn; the scrolling speed itself is unmeasured.**
+Method: `fix2_long_right` (600-frame hold-right on port 1, stopped cleanly at
+434). Spin builds for ~60-75 frames, then steady drift. Masked ground-band
+column-profile cross-correlation (strip vis y148-166, ball x-range 135-185
+excluded to avoid contamination; the ball paints/recolors terrain it touches,
+so unmasked luminance correlation is unreliable):
+* **f75 → f150: shift = +150 px over 75.00 frames = 2.000 px/frame,
+  cross-correlation error 0 (exact pixel match).** ← full-spin steady state.
+* f60 → f150: +168 px / 90.00 fr = 1.867 px/fr, err 0 (includes the tail of
+  spin buildup: f60-75 ran at ~1.2 px/fr).
+Frame counts are monitor STOPWATCH deltas ÷ 19656 (exact). The ball stayed
+at cx 159.5 throughout f60-150 (camera following), confirming drift = scroll.
+**Drift at full spin = 2 px/frame** (rightward world-x advance; spin-up takes
+~75 frames of held direction before reaching this steady rate).
+
+### 4. Scroll = **2 px/frame while moving (MEASURED); 0 at rest**
+
+Same evidence as #3: while the ball drifts at full spin the terrain scrolls
+at **2 px/frame** (f75→f150 = 150 px / 75 fr, err-0 masked cross-correlation).
+At rest / no input the terrain is static (0 px/frame; `fix2_bounce` 260 fr,
+cumulative shift 0). Note the scroll is a **software landscape redraw**, not
+VIC fine-scroll: `$D016` stays **$C8** (bits 0-2 = 0) even while scrolling —
+so `$D016` alone does NOT indicate Wizball's scroll; the terrain
+cross-correlation is the authoritative measure. The underground strip
+(vis y≥170) is static decoration and does not scroll; only the surface
+ground band / landscape does.
 
 ### 5. Ball size = **20 × 19 px** rendered (in flight)
 
@@ -247,8 +268,11 @@ For the remake: terrain band top y=144; ball rest bottom y=163.
 * Trainer: unlimited lives ON (Q1=Y) — gameplay never died/returned to menu
   (the prior round's "returns to menu within seconds" was deaths with
   trainers off).
-* Joystick input verified at the CIA: holding right/fire/left clears
-  $DC00 bits 3/4/2 respectively (0xDF→0xD7/0xCF/0xDB).
+* Joystick input verified at the CIA on the **control port 1 ($DC01)**:
+  holding right/fire/left clears $DC01 bits 3/4/2 (0xFF→0xF7/0xEF/0xFB).
+  Port 2 ($DC00) also responds to its keyset (bits 3/4/2: 0xDF→0xD7/0xCF/0xDB)
+  but Wizball does not read port 2 for movement. See the input-evidence
+  section below for the full chain.
 * **Single persistent monitor connection** (`get_monitor()` / `_MON`): VICE
   3.10's remote monitor wedges if a client socket closes with output pending,
   and its tiny listen backlog fills with probe connections. The whole
@@ -264,22 +288,61 @@ For the remake: terrain band top y=144; ball rest bottom y=163.
 * `frames` filters the 14×/frame `$D012` raster-split watchpoint to the
   line-2 trap (one per frame) and logs STOPWATCH/LIN/CYC + `$D011-$D016`.
 
+## Input end-to-end evidence chain (this fix round)
+
+The prior round concluded input "never reached the game" because held-right
+produced no motion. Root cause: **it drove the wrong port (port 2).** The
+chain that established input and fixed it:
+
+1. **Keyset / device numbering verified** against `x64sc -help` and VICE 3.10
+   source (`joyport/joystick.c`, `keyboard.c`, `keymap.c`): `-joydevN`
+   0=none, 1=numpad, 2=Keyset 1, 3=Keyset 2. Keyset host keys come from the
+   `.vkm` negative-row entries (`-1`=keymap A, `-2`=keymap B); the port a
+   keyset drives is set by `-joydevN`, and `keyboard_key_pressed()` consumes a
+   key as joystick BEFORE the keyboard queue when it matches an assigned
+   keyset. `KeySetEnable`=1. Resources read back: KeySet2East=65363 (Right),
+   KeySet2Fire=102 (f); KeySet1East=108 (l), etc.
+2. **CIA proof (read-only `m $dc00 $dc01`):** with keyset B on port 2
+   (old `-joydev1 2 -joydev2 3`), arrows cleared **$DC00** bits (right
+   0xDF→0xD7, up 0xFE, down 0xFD, left 0xFB, fire 0xEF) while **$DC01 stayed
+   0xFF**. So input reached the emulated joystick — but on port 2.
+3. **Game-response test:** holding port-2 right for 250-600 frames with the
+   ball on the ground gave **no drift / no scroll** ($D016=$C8, ball cx 159.5).
+   Swapping keyset B onto **port 1** (`resset JoyDevice1 3 / JoyDevice2 2`)
+   made arrows clear **$DC01 bit 3 (0xFF→0xF7)** and the ball **drifted right /
+   terrain scrolled**. Port 1 is the control port.
+4. **Fix baked into boot():** `-joydev1 3 -joydev2 2` (keyset B on port 1).
+   Re-verified with NO runtime swap: 'right' clears $DC01 bit 3 (0xF7) and
+   drifts the ball; 'fire'+right steers Catelite. Arrows steer, F fires.
+5. Note on reading $DC01: it shares pins with the keyboard rows, so a raw read
+   can show the row latch when DDRB ($DC03) is set to output; the definitive
+   proof of port-1 input is the **game response** (ball drift / scroll), which
+   is unambiguous.
+
 ## Concerns / caveats
 
-* **Drift (#3) and full-scroll speed (#4) are the two incomplete quantities.**
-  Held-right (both joystick ports, 1000+ frames, fire-tap activation, long
-  holds) produced zero ball displacement and zero terrain scroll at the
-  level-1 spawn; the ball bounces in place at screen centre. Drift is marked
-  ESTIMATED ≈ 0 px/frame (bound < 0.002 px/frame in the observed state);
-  spawn scroll is measured 0 px/frame ($D016 constant $C8). The spin-induced
-  rolling/scrolling state could not be reached via joystick input. A
-  follow-up could try a VICE savestate mid-level, or locate the ball's
-  world-x RAM variable and the coarse-scroll variable directly.
+* **Drift (#3) and scroll (#4) are now MEASURED (2 px/frame at full spin,
+  port 1)** — the prior "ESTIMATED ≈0 / unmeasured" entries are superseded.
+  The earlier null result was a wrong-port (port 2) artifact, not a game
+  limitation.
+* Drift is spin-induced: ~60-75 frames of held direction are needed to reach
+  the full-spin steady rate (2 px/frame); before that the rate is lower. The
+  ball stays screen-centred while drifting (camera follows), so drift is read
+  from terrain scroll, not ball screen-x.
+* Wizball scroll is a software landscape redraw — `$D016` stays $C8 even while
+  scrolling; do not use `$D016` fine-scroll bits as the scroll indicator.
+  Terrain cross-correlation must mask the ball's x-range (the ball recolors
+  terrain it touches) and use the surface ground band (the underground y≥170
+  is static).
 * Bounce has two observed regimes (128-frame ground squash bounce vs
-  122-frame reduced elastic bounce); 128/121 px is reported as canonical.
+  122-frame reduced elastic bounce); 128/121 px is canonical and the 128-frame
+  period was re-confirmed this round in verified gameplay.
 * Apex height convention: bottom-edge rise (121 px). Top-edge rise is 126 px
   due to the 5 px contact squash; center rise ≈123 px.
 * Ball is a character-based soft sprite (20×19 rendered), not a hardware
-  sprite; hardware sprites 0/1/2/4/5 are static bottom-border terrain.
+  sprite — no `$D00X` register tracks it; hardware sprites 0/1/2/4/5 are
+  static bottom-border terrain.
+* Fire alone at spawn has no visible effect (no weapon); FIRE+direction
+  steers Catelite (verified). A bullet requires collecting a weapon icon.
 * All numbers are from the level-1 start area, ball bouncing on the base
   floor (rest bottom y=163, ground band top y=144).
