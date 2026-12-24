@@ -38,6 +38,11 @@ impl Frame {
         set_camera(&self.camera);
     }
 
+    /// Access the offscreen render target texture (for screenshot / debug).
+    pub fn texture(&self) -> &Texture2D {
+        &self.target.texture
+    }
+
     /// Blit the offscreen frame to the window, integer-scaled and letterboxed.
     pub fn present(&self) {
         set_default_camera();
