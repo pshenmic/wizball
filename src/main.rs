@@ -162,11 +162,10 @@ async fn main() {
             }
         }
 
-        // One-shot screenshot
+        // One-shot screenshot of the 320x200 frame texture
         if !shot_done {
             if let Some(ref path) = screenshot_path {
-                let img = frame.texture().get_texture_data();
-                img.export_png(path);
+                frame.texture().get_texture_data().export_png(path);
                 eprintln!("screenshot saved to {path}");
                 shot_done = true;
             }

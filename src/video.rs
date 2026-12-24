@@ -21,6 +21,8 @@ pub fn fit_scale(sw: f32, sh: f32) -> (u32, f32, f32) {
 pub struct Frame {
     target: RenderTarget,
     camera: Camera2D,
+    flip_x: bool,
+    flip_y: bool,
 }
 
 impl Frame {
@@ -30,7 +32,69 @@ impl Frame {
         let mut camera =
             Camera2D::from_display_rect(Rect::new(0.0, 0.0, SCREEN_W as f32, SCREEN_H as f32));
         camera.render_target = Some(target.clone());
-        Self { target, camera }
+        let mut frame = Self {
+            target,
+            camera,
+            flip_x: false,
+            flip_y: false,
+        };
+        frame.detect_orientation();
+        if frame.flip_x || frame.flip_y {
+            eprintln!(
+                "video: render target mirrored (flip_x={}, flip_y={})",
+                frame.flip_x, frame.flip_y
+            );
+            frame.apply_flip();
+        }
+        frame
+    }
+
+    /// Mirror the frame by negating the camera zoom components (the display
+    /// rect camera already carries a negative y zoom; flipping a sign mirrors
+    /// the content about the frame centre).  Applied after orientation
+    /// detection so the stored texture is pre-flipped and the present blit
+    /// stays a plain positive draw.
+    fn apply_flip(&mut self) {
+        if self.flip_x {
+            self.camera.zoom.x = -self.camera.zoom.x;
+        }
+        if self.flip_y {
+            self.camera.zoom.y = -self.camera.zoom.y;
+        }
+    }
+
+    /// Some Windows GL drivers store render-target contents mirrored.
+    /// Draw a known marker into the target, read it back, and mirror the
+    /// present blit if it landed on the wrong side.  `WIZBALL_FLIP=x|y|xy`
+    /// forces the flags (diagnostics / testing).
+    fn detect_orientation(&mut self) {
+        if let Ok(f) = std::env::var("WIZBALL_FLIP") {
+            self.flip_x = f.contains('x');
+            self.flip_y = f.contains('y');
+            if self.flip_x || self.flip_y {
+                return;
+            }
+        }
+        set_camera(&self.camera);
+        clear_background(BLACK);
+        draw_rectangle(0.0, 0.0, 4.0, 4.0, WHITE);
+        let img = self.target.texture.get_texture_data();
+        let (w, h) = (img.width as i64, img.height as i64);
+        let (mut sx, mut sy, mut n) = (0i64, 0i64, 0i64);
+        for y in 0..h {
+            for x in 0..w {
+                let c = img.get_pixel(x as u32, y as u32);
+                if c.r > 0.78 && c.g > 0.78 && c.b > 0.78 {
+                    sx += x;
+                    sy += y;
+                    n += 1;
+                }
+            }
+        }
+        if n > 0 {
+            self.flip_x = sx / n > w / 2;
+            self.flip_y = sy / n > h / 2;
+        }
     }
 
     /// Route subsequent draw calls into the 320x200 offscreen frame.
@@ -43,10 +107,8 @@ impl Frame {
         &self.target.texture
     }
 
-    /// Blit the offscreen frame to the window, integer-scaled and letterboxed.
-    pub fn present(&self) {
-        set_default_camera();
-        clear_background(BLACK);
+    /// Blit the frame texture with the current camera (no camera reset).
+    pub fn blit(&self) {
         let (scale, offset_x, offset_y) = fit_scale(screen_width(), screen_height());
         draw_texture_ex(
             &self.target.texture,
@@ -61,6 +123,13 @@ impl Frame {
                 ..Default::default()
             },
         );
+    }
+
+    /// Blit the offscreen frame to the window, integer-scaled and letterboxed.
+    pub fn present(&self) {
+        set_default_camera();
+        clear_background(BLACK);
+        self.blit();
     }
 }
 
