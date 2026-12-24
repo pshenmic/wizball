@@ -348,3 +348,29 @@ chain that established input and fixed it:
   steers Catelite (verified). A bullet requires collecting a weapon icon.
 * All numbers are from the level-1 start area, ball bouncing on the base
   floor (rest bottom y=163, ground band top y=144).
+
+## Crack intro scroller + capture-pipeline gotchas (24 Dec, Task 3 round)
+
+* **The crack intro is a long auto-scrolling scroller.** It advances on its
+  own (~1 line per few seconds, hands-off verified over 60 s) AND on any key
+  (space/fire/return all advance it). 400+ space presses did not end it in
+  one sitting — sections repeat (greetings/bugs/credits cycle), so it is a
+  long finite scroll, not a fixed-step menu. Nav marker for the real docs
+  screen: **`[SPACE] to read`** (docs at row 0400); bare `DOCUMENTS`
+  false-positives on the scroller credit at 0770.
+* **$D012 raster differs by phase.** Gameplay: 4 traps/frame, lin cycling
+  23→101→180→0. Crack intro: ~11 traps/s, **all lin=0** (different raster/IRQ
+  setup). A lin=0-only trap stream means "still in the intro", not a dead
+  raster.
+* **`sidefx off`** after connecting: monitor reads of $D000–$DFFF clear CIA/
+  VIC-II interrupt flags and can disturb the running game (Gemini-advised,
+  adopted in `terrain_capture.py` right after boot).
+* **VICE `screenshot` needs absolute paths.** Launched via `open`, VICE's cwd
+  is `/`; a relative path silently produces a 0-byte file (the original
+  `terrain_capture.py` FileNotFoundError). Fixed with `os.path.abspath()`.
+* **Monitor-based keys beat CGEventPostToPid for scripted nav.**
+  `c.key('down', k)` (VICE `keydown` command) needs no macOS TCC trust; the
+  CGEventPostToPid path is responsible-process attributed (see memory
+  nav-mystery-intro-phase). `terrain_capture.py` nav uses monitor keys only.
+* **Monitor wedging:** a script that dies without `delete`-ing its watchpoint
+  wedges VICE's remote monitor; recovery is `pkill -x x64sc` + fresh boot.
