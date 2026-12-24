@@ -1,4 +1,5 @@
 mod assets;
+mod cat;
 mod entities;
 mod input;
 mod levels;
@@ -59,6 +60,15 @@ async fn main() {
     let mut sc = score::Score::new();
     let mut prev_fire = false;
 
+    // --- Catellite + cauldrons ---
+    let cauldron_positions = [
+        paint::CauldronPos { x: 30.0, y: 160.0 },
+        paint::CauldronPos { x: 70.0, y: 160.0 },
+        paint::CauldronPos { x: 110.0, y: 160.0 },
+    ];
+    let mut cauldrons = paint::Cauldrons::new();
+    let mut cat = cat::Cat { x: ball.x, y: ball.y - 20.0, carrying: None, active: true };
+
     // Spawn level-1 enemies at fixed positions
     for &(ex, kind) in &[
         (200.0f32, entities::EnemyKind::Planet),
@@ -86,15 +96,15 @@ async fn main() {
             // Clamp ball to level bounds
             ball.x = ball.x.clamp(10.0, level.width_px as f32 - 10.0);
 
-            // Fire-press edge detection
-            let fire_pressed = joy.fire && !prev_fire;
-            prev_fire = joy.fire;
+            // Control mode: fire held → cat control, else wiz control
+            let mode = cat::control_mode(joy.fire);
 
-            // Fire bullet on press edge
-            if fire_pressed {
+            // Fire bullet on press edge (only in Wiz control mode)
+            if mode == cat::ControlMode::Wiz && joy.fire && !prev_fire {
                 let dir = if ball.spin >= 0.0 { 1.0 } else { -1.0 };
                 entities::fire_bullet(&mut bullets, &ball, dir);
             }
+            prev_fire = joy.fire;
 
             // Step bullets
             bullets.retain_mut(entities::step_bullet);
@@ -144,6 +154,9 @@ async fn main() {
                 entities::step_droplet(d, dg);
             }
 
+            // Step cat (movement + pickup + delivery)
+            cat::step_cat(&mut cat, &joy, &mut droplets, &mut cauldrons, &cauldron_positions);
+
             scroll::follow(&mut cam, ball.x, level.width_px);
             acc -= 1.0 / 50.0;
         }
@@ -186,6 +199,20 @@ async fn main() {
                 draw_rectangle(sx - 1.5, d.y - 2.0, 3.0, 4.0, color);
             }
 
+            // Cauldrons (world-space)
+            for pos in &cauldron_positions {
+                let sx = pos.x - cam.x;
+                if sx > -50.0 && sx < SCREEN_W as f32 + 50.0 {
+                    spr.draw_center("cauldron", sx, pos.y);
+                }
+            }
+
+            // Catellite
+            if cat.active {
+                let sx = cat.x - cam.x;
+                spr.draw_center("cat", sx, cat.y);
+            }
+
             // Ball
             let ball_screen_x = ball.x - cam.x;
             let ball_name = if ball.on_ground() { "wizball_squash" } else { "wizball" };
@@ -194,10 +221,16 @@ async fn main() {
 
             // HUD debug text
             let alive = enemies.iter().filter(|e| e.alive).count();
-            let e0 = enemies.first();
+            let carry = match cat.carrying {
+                Some(paint::Primary::Red) => "R",
+                Some(paint::Primary::Green) => "G",
+                Some(paint::Primary::Blue) => "B",
+                None => "-",
+            };
             assets::draw_text(
-                &format!("{:.0} {:.1} {:5.0} E{} {}", ball.x, ball.y, sc.points, alive,
-                    if let Some(e) = e0 { format!("{:.0},{:.0}", e.x, e.y) } else { "?".into() }),
+                &format!("{:.0} {:.1} {:5.0} E{} C{}:{} {} {}",
+                    ball.x, ball.y, sc.points, alive,
+                    cauldrons.red, cauldrons.green, cauldrons.blue, carry),
                 2.0,
                 2.0,
                 WHITE,
