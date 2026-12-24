@@ -1,8 +1,11 @@
 mod assets;
+mod entities;
 mod input;
 mod levels;
+mod paint;
 mod palette;
 mod physics;
+mod score;
 mod scroll;
 mod spr_rects;
 mod video;
@@ -47,14 +50,100 @@ async fn main() {
     // Start ball at the first terrain column with ground (x≈50)
     let start_x = 50.0;
     let mut ball = physics::Ball::grounded(start_x);
-    // Snap ball to terrain ground
     ball.y = levels::ground_y(level, ball.x);
+
+    // --- Entity state ---
+    let mut enemies: Vec<entities::Enemy> = Vec::new();
+    let mut bullets: Vec<entities::Bullet> = Vec::new();
+    let mut droplets: Vec<entities::Droplet> = Vec::new();
+    let mut sc = score::Score::new();
+    let mut prev_fire = false;
+
+    // Spawn level-1 enemies at fixed positions
+    for &(ex, kind) in &[
+        (200.0f32, entities::EnemyKind::Planet),
+        (350.0, entities::EnemyKind::Rocket),
+        (500.0, entities::EnemyKind::Planet),
+        (650.0, entities::EnemyKind::Rocket),
+        (800.0, entities::EnemyKind::Planet),
+    ] {
+        let gy = levels::ground_y(level, ex);
+        let ey = if kind == entities::EnemyKind::Planet {
+            gy - 30.0
+        } else {
+            gy - 50.0
+        };
+        enemies.push(entities::Enemy { kind, x: ex, y: ey, t: 0, alive: true });
+    }
+
     loop {
         acc += get_frame_time().min(0.25);
         while acc >= 1.0 / 50.0 {
             let joy = input::read_p1();
             let ground = levels::ground_y(level, ball.x);
             physics::step_ball(&mut ball, joy, ground);
+
+            // Clamp ball to level bounds
+            ball.x = ball.x.clamp(10.0, level.width_px as f32 - 10.0);
+
+            // Fire-press edge detection
+            let fire_pressed = joy.fire && !prev_fire;
+            prev_fire = joy.fire;
+
+            // Fire bullet on press edge
+            if fire_pressed {
+                let dir = if ball.spin >= 0.0 { 1.0 } else { -1.0 };
+                entities::fire_bullet(&mut bullets, &ball, dir);
+            }
+
+            // Step bullets
+            bullets.retain_mut(entities::step_bullet);
+
+            // Step enemies
+            for e in enemies.iter_mut() {
+                entities::step_enemy(e);
+            }
+
+            // Bullet-enemy collision
+            let mut kill_bullets: Vec<usize> = Vec::new();
+            let mut kill_enemies: Vec<usize> = Vec::new();
+            for (bi, bullet) in bullets.iter().enumerate() {
+                let brect = entities::Rect { x: bullet.x, y: bullet.y, w: 2.0, h: 2.0 };
+                for (ei, enemy) in enemies.iter().enumerate() {
+                    if !enemy.alive { continue; }
+                    let [ew, eh] = enemy.kind.size();
+                    let erect = entities::Rect {
+                        x: enemy.x - ew / 2.0,
+                        y: enemy.y - eh / 2.0,
+                        w: ew,
+                        h: eh,
+                    };
+                    if entities::overlap(&brect, &erect) {
+                        enemies[ei].alive = false;
+                        kill_enemies.push(ei);
+                        kill_bullets.push(bi);
+                        break;
+                    }
+                }
+            }
+            // Remove hit bullets (reverse order to preserve indices)
+            kill_bullets.sort_unstable();
+            for &bi in kill_bullets.iter().rev() {
+                bullets.remove(bi);
+            }
+            // Award score + spawn drops for killed enemies
+            for &ei in &kill_enemies {
+                let e = enemies[ei];
+                score::award(&mut sc, score::ScoreEvent::Alien(e.kind.points()));
+                entities::spawn_drops(&mut droplets, &e);
+            }
+
+            // Step droplets
+            for d in droplets.iter_mut() {
+                let dg = levels::ground_y(level, d.x);
+                entities::step_droplet(d, dg);
+            }
+
             scroll::follow(&mut cam, ball.x, level.width_px);
             acc -= 1.0 / 50.0;
         }
@@ -62,23 +151,53 @@ async fn main() {
         if atlas_mode {
             draw_atlas(&frame);
         } else {
-            // Render: terrain + ball
+            // Render: terrain + enemies + bullets + droplets + ball
             frame.begin();
             clear_background(palette::C64[palette::BLACK]);
 
             // Terrain strip
             scroll::draw_terrain(&terrain_img, cam.x, level);
 
-            // Ball: screen position = world_x - cam.x
             let spr = assets::sprites();
+
+            // Enemies (screen-space)
+            for e in enemies.iter().filter(|e| e.alive) {
+                let sx = e.x - cam.x;
+                if sx > -40.0 && sx < SCREEN_W as f32 + 40.0 {
+                    spr.draw_center(e.kind.sprite_name(), sx, e.y);
+                }
+            }
+
+            // Bullets
+            for b in &bullets {
+                let sx = b.x - cam.x;
+                spr.draw_center("bullet", sx, b.y);
+            }
+
+            // Droplets (no sprite yet — draw as coloured rectangles)
+            for d in &droplets {
+                let sx = d.x - cam.x;
+                let color = match d.kind {
+                    entities::DropKind::Paint(paint::Primary::Red) => palette::C64[palette::RED],
+                    entities::DropKind::Paint(paint::Primary::Green) => palette::C64[palette::GREEN],
+                    entities::DropKind::Paint(paint::Primary::Blue) => palette::C64[palette::BLUE],
+                    entities::DropKind::Pearl => palette::C64[palette::WHITE],
+                };
+                draw_rectangle(sx - 1.5, d.y - 2.0, 3.0, 4.0, color);
+            }
+
+            // Ball
             let ball_screen_x = ball.x - cam.x;
-            let ball_name = if ball.on_ground() { "wizball_squash" } else { "wizball_0" };
-            let cy = ball.y - 9.5; // y is bottom edge, sprite is ~19 tall
+            let ball_name = if ball.on_ground() { "wizball_squash" } else { "wizball" };
+            let cy = ball.y - 9.5;
             spr.draw_center(ball_name, ball_screen_x, cy);
 
             // HUD debug text
+            let alive = enemies.iter().filter(|e| e.alive).count();
+            let e0 = enemies.first();
             assets::draw_text(
-                &format!("{:.0} {:.1} {:.2}", ball.x, ball.y, ball.spin),
+                &format!("{:.0} {:.1} {:5.0} E{} {}", ball.x, ball.y, sc.points, alive,
+                    if let Some(e) = e0 { format!("{:.0},{:.0}", e.x, e.y) } else { "?".into() }),
                 2.0,
                 2.0,
                 WHITE,
