@@ -1,4 +1,5 @@
 mod assets;
+mod input;
 mod levels;
 mod palette;
 mod spr_rects;
@@ -32,10 +33,12 @@ async fn main() {
     let frame = Frame::new();
     let mut acc = 0.0;
     let mut shot_done = screenshot_path.is_none();
+    let mut _joy = input::Joystick::default();
     loop {
         acc += get_frame_time().min(0.25);
         while acc >= 1.0 / 50.0 {
-            // simulation step goes here in Task 11
+            _joy = input::read_p1();
+            // simulation step goes here in Task 6+
             acc -= 1.0 / 50.0;
         }
 
