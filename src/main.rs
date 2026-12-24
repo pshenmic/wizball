@@ -2,6 +2,7 @@ mod assets;
 mod input;
 mod levels;
 mod palette;
+mod physics;
 mod spr_rects;
 mod video;
 
@@ -33,25 +34,42 @@ async fn main() {
     let frame = Frame::new();
     let mut acc = 0.0;
     let mut shot_done = screenshot_path.is_none();
-    let mut _joy = input::Joystick::default();
+    let mut ball = physics::Ball::grounded(160.0);
+    const ARENA_GROUND: f32 = physics::GROUND_REST_Y;
     loop {
         acc += get_frame_time().min(0.25);
         while acc >= 1.0 / 50.0 {
-            _joy = input::read_p1();
-            // simulation step goes here in Task 6+
+            let joy = input::read_p1();
+            physics::step_ball(&mut ball, joy, ARENA_GROUND);
             acc -= 1.0 / 50.0;
         }
 
         if atlas_mode {
             draw_atlas(&frame);
         } else {
-            // render: 16-color bar test pattern, one 20px bar per palette entry
+            // Temporary physics arena: flat ground, bouncing wizball
             frame.begin();
             clear_background(palette::C64[palette::BLACK]);
-            let bar_w = (SCREEN_W / 16) as f32;
-            for (i, color) in palette::C64.iter().enumerate() {
-                draw_rectangle(i as f32 * bar_w, 0.0, bar_w, SCREEN_H as f32, *color);
-            }
+            // Ground band
+            draw_rectangle(
+                0.0,
+                ARENA_GROUND - 1.0,
+                SCREEN_W as f32,
+                (SCREEN_H as f32 - ARENA_GROUND) + 1.0,
+                palette::C64[palette::LIGHT_GREY],
+            );
+            // Ball: draw_center at (ball.x, ball.y - 9.5) since y is bottom
+            let spr = assets::sprites();
+            let ball_name = if ball.on_ground() { "wizball_squash" } else { "wizball_0" };
+            let cy = ball.y - 9.5;
+            spr.draw_center(ball_name, ball.x, cy);
+            // HUD debug text
+            assets::draw_text(
+                &format!("{:.0} {:.1} {:.2}", ball.x, ball.y, ball.spin),
+                2.0,
+                2.0,
+                WHITE,
+            );
             frame.present();
         }
 
