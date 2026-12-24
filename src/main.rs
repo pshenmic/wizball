@@ -3,6 +3,7 @@ mod input;
 mod levels;
 mod palette;
 mod physics;
+mod scroll;
 mod spr_rects;
 mod video;
 
@@ -31,38 +32,50 @@ async fn main() {
 
     assets::init().await;
 
+    // Load terrain texture
+    let terrain_img = load_texture("assets/terrain_level1.png")
+        .await
+        .expect("terrain_level1.png");
+    terrain_img.set_filter(FilterMode::Nearest);
+
+    let level = &levels::LEVEL1;
+    let mut cam = scroll::Camera { x: 0.0 };
+
     let frame = Frame::new();
     let mut acc = 0.0;
     let mut shot_done = screenshot_path.is_none();
-    let mut ball = physics::Ball::grounded(160.0);
-    const ARENA_GROUND: f32 = physics::GROUND_REST_Y;
+    // Start ball at the first terrain column with ground (x≈50)
+    let start_x = 50.0;
+    let mut ball = physics::Ball::grounded(start_x);
+    // Snap ball to terrain ground
+    ball.y = levels::ground_y(level, ball.x);
     loop {
         acc += get_frame_time().min(0.25);
         while acc >= 1.0 / 50.0 {
             let joy = input::read_p1();
-            physics::step_ball(&mut ball, joy, ARENA_GROUND);
+            let ground = levels::ground_y(level, ball.x);
+            physics::step_ball(&mut ball, joy, ground);
+            scroll::follow(&mut cam, ball.x, level.width_px);
             acc -= 1.0 / 50.0;
         }
 
         if atlas_mode {
             draw_atlas(&frame);
         } else {
-            // Temporary physics arena: flat ground, bouncing wizball
+            // Render: terrain + ball
             frame.begin();
             clear_background(palette::C64[palette::BLACK]);
-            // Ground band
-            draw_rectangle(
-                0.0,
-                ARENA_GROUND - 1.0,
-                SCREEN_W as f32,
-                (SCREEN_H as f32 - ARENA_GROUND) + 1.0,
-                palette::C64[palette::LIGHT_GREY],
-            );
-            // Ball: draw_center at (ball.x, ball.y - 9.5) since y is bottom
+
+            // Terrain strip
+            scroll::draw_terrain(&terrain_img, cam.x, level);
+
+            // Ball: screen position = world_x - cam.x
             let spr = assets::sprites();
+            let ball_screen_x = ball.x - cam.x;
             let ball_name = if ball.on_ground() { "wizball_squash" } else { "wizball_0" };
-            let cy = ball.y - 9.5;
-            spr.draw_center(ball_name, ball.x, cy);
+            let cy = ball.y - 9.5; // y is bottom edge, sprite is ~19 tall
+            spr.draw_center(ball_name, ball_screen_x, cy);
+
             // HUD debug text
             assets::draw_text(
                 &format!("{:.0} {:.1} {:.2}", ball.x, ball.y, ball.spin),
