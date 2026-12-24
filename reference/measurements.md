@@ -3,11 +3,12 @@
 Captured from `Wizball.d64` (the +11 "Jack Alien/Remember" crack, "WIZBALL +11
 AND CHEATMODE 100%") running in VICE 3.10 (`x64sc`, homebrew arm64) on
 macOS 26.5.1, driven entirely through VICE's remote monitor +
-`tools/capture.py`. Method complies with ruling R11: only screenshots,
-audio, and VIC position/scroll registers + cycle counters were read; no
-character/sprite bitmap data, code, or music bytes were extracted. (The
-`dump` sound device's incidental SID-write text log is discarded to
-`/dev/null` and never read.)
+`tools/capture.py`. Method complies with ruling R11: screenshots, audio,
+VIC position/scroll registers + cycle counters, and a differential RAM
+search ($0000–$CFFF/$E000–$FFFF) for the ball's y position variable were
+read — position/timing data only; no character/sprite bitmap data, code,
+or music bytes were extracted. (The `dump` sound device's incidental
+SID-write text log is discarded to `/dev/null` and never read.)
 
 All pixel coordinates below are **visible-screen coordinates**: origin (0,0)
 at the top-left of the 320×200 visible area. VICE BMP screenshots are
@@ -50,9 +51,10 @@ The KERNAL jiffy clock is frozen (the crack disables the KERNAL IRQ), and a
 
 macOS 26 note: this GTK3 build's CVDisplayLink init fails, its Accessibility
 tree is empty and it cannot be activated; System Events key injection lands
-in whatever app IS frontmost. `capture.py key` therefore posts Quartz
-keyboard events **directly to the x64sc pid** (`CGEventPostToPid`), which
-works without focus (verified end-to-end with the Cmd+W warp hotkey).
+in whatever app IS frontmost. `capture.py key` therefore posts CoreGraphics
+keyboard events (via ctypes, stdlib only) **directly to the x64sc pid**
+(`CGEventPostToPid`), which works without focus (verified end-to-end with
+the Cmd+W warp hotkey).
 `-keymap 2` is REQUIRED: `-symkeymap` only sets `KeymapUserSymFile`, which
 the default keymap index 0 ignores (verified: without it joykeys.vkm is
 dead and the stock map stays active).

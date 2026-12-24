@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """VICE reference capture pipeline for the Wizball remake.
 
-Stdlib only, except `key` which needs pyobjc (Quartz) for CGEventPostToPid.
+Stdlib only — host key injection uses CoreGraphics (CGEventPostToPid) via
+ctypes; no third-party packages.
 
 Manages a persistent x64sc session and drives it through VICE's text remote
 monitor (TCP 127.0.0.1:6510). All reference art/audio is captured from the
@@ -48,6 +49,7 @@ Protocol notes (VICE 3.10, verified against src/monitor/monitor_network.c):
     is connected it binds to the native GTK console and locks out the network
     session. Let the first remote command trap via the vsync hook instead.
 """
+import ctypes
 import json
 import os
 import re
@@ -365,6 +367,7 @@ def boot():
     # is visible the first command gets through.
     deadline = time.time() + 120
     while time.time() < deadline:
+        m = None
         try:
             m = Monitor(timeout=5)
             m.cmd('registers', total=8)
@@ -375,7 +378,17 @@ def boot():
                 f'macOS audio untouched)')
             return
         except (TimeoutError, OSError):
-            drop_monitor()
+            # Close ONLY the failed LOCAL connection — _MON is still None
+            # here (boot() short-circuits above when it is set), so
+            # drop_monitor() would close nothing and leave `m` to be
+            # GC-closed WITHOUT resume(): closing a paused monitor socket
+            # wedges VICE (see module docstring). Monitor.close() resumes
+            # first if paused — the same safe-close pattern used elsewhere.
+            if m is not None:
+                try:
+                    m.close()
+                except OSError:
+                    pass
             time.sleep(1)
     raise RuntimeError('VICE monitor did not become live within 120s; '
                        f'see {LOG}')
@@ -574,9 +587,17 @@ STOP_FILE = os.path.join(TMP, 'capture-stop')
 def _stop_requested():
     """Graceful stop for watchpoint loops: `touch .tmp/capture-stop` breaks
     the loop at the next trapped iteration so the watchpoint is deleted
-    cleanly. NEVER SIGINT a running loop — a watchpoint trapping with no
-    connected client wedges VICE's remote monitor (verified)."""
-    return os.path.exists(STOP_FILE)
+    cleanly. The file is UNLINKED when honored, so a leftover stop file
+    cannot break the NEXT run at its first trap. NEVER SIGINT a running
+    loop — a watchpoint trapping with no connected client wedges VICE's
+    remote monitor (verified)."""
+    if not os.path.exists(STOP_FILE):
+        return False
+    try:
+        os.unlink(STOP_FILE)
+    except OSError:
+        pass
+    return True
 
 
 def wlog(name, addr, hits, hold=None):
@@ -631,7 +652,7 @@ def wlog(name, addr, hits, hold=None):
             key('up', hold)
     meta = os.path.join(REF, name + '.json')
     json.dump(entries, open(meta, 'w'), indent=1)
-    log(f'{hits} watchpoint hits on {addr} -> {meta}')
+    log(f'{len(entries)} watchpoint hits on {addr} (requested {hits}) -> {meta}')
 
 
 def frames(name, n, hold=None, trigger='$d012', frame_line=2):
@@ -693,33 +714,84 @@ def frames(name, n, hold=None, trigger='$d012', frame_line=2):
             key('up', hold)
     meta = os.path.join(REF, name + '.json')
     json.dump(entries, open(meta, 'w'), indent=1)
-    log(f'{n} frames -> {REF}/{name}_NNN.bmp, log {meta}')
+    log(f'{len(entries)} frames (requested {n}) -> {REF}/{name}_NNN.bmp, '
+        f'log {meta}')
+
+
+# --------------------------------------------------------------------------
+# host key injection: CoreGraphics via ctypes (stdlib only, no pyobjc)
+
+_CG = None
+
+
+def _coregraphics():
+    """Load the CoreGraphics C API through ctypes and bind the three
+    functions key() needs, with explicit signatures.
+
+    ApplicationServices is the umbrella framework that re-exports
+    CoreGraphics (CGEvent*) and CoreFoundation (CFRelease), so one
+    LoadLibrary covers all three symbols.
+
+      CGEventRef CGEventCreateKeyboardEvent(CGEventSourceRef source,
+                                            CGKeyCode virtualKey,
+                                            bool keyDown)
+      void CGEventPostToPid(pid_t pid, CGEventRef event)
+      void CFRelease(CFTypeRef cf)
+
+    CGEventRef/CGEventSourceRef/CFTypeRef are opaque pointers (c_void_p);
+    CGKeyCode is UInt16 (c_uint16); pid_t is int32 (c_int32); keyDown is a
+    C bool (c_bool). A NULL source makes CGEventCreateKeyboardEvent create
+    its own event source. CGEventPostToPid does NOT consume the event's
+    reference, so the caller must CFRelease it afterwards.
+    """
+    global _CG
+    if _CG is None:
+        lib = ctypes.cdll.LoadLibrary(
+            '/System/Library/Frameworks/ApplicationServices.framework/'
+            'ApplicationServices')
+        lib.CGEventCreateKeyboardEvent.argtypes = [
+            ctypes.c_void_p,   # CGEventSourceRef (NULL = new source)
+            ctypes.c_uint16,   # CGKeyCode virtualKey
+            ctypes.c_bool]     # bool keyDown
+        lib.CGEventCreateKeyboardEvent.restype = ctypes.c_void_p  # CGEventRef
+        lib.CGEventPostToPid.argtypes = [ctypes.c_int32,   # pid_t
+                                         ctypes.c_void_p]  # CGEventRef
+        lib.CGEventPostToPid.restype = None
+        lib.CFRelease.argtypes = [ctypes.c_void_p]  # CFTypeRef
+        lib.CFRelease.restype = None
+        _CG = lib
+    return _CG
 
 
 def key(action, keyname):
     """Press/release a host key in the VICE process (drives the keyset
     joystick + C64 keyboard via tools/joykeys.vkm).
 
-    Uses Quartz CGEventPostToPid — events are delivered straight to the
-    emulator process WITHOUT window focus or activation. This is required on
-    macOS 26: this GTK3 build's CVDisplayLink init fails, its Accessibility
-    tree is empty and it cannot be activated (System Events `set frontmost`
-    and NSRunningApplication.activate both no-op; clicks and focus-based key
-    injection land in whatever app IS frontmost). Posting to the pid bypasses
-    all of that — verified end-to-end with the Cmd+W warp hotkey and with
-    SPACE skipping the crack intro. Requires pyobjc (Quartz) + Accessibility
-    trust for the calling process.
+    Uses CoreGraphics CGEventPostToPid via ctypes (stdlib only) — events are
+    delivered straight to the emulator process WITHOUT window focus or
+    activation. This is required on macOS 26: this GTK3 build's CVDisplayLink
+    init fails, its Accessibility tree is empty and it cannot be activated
+    (System Events `set frontmost` and NSRunningApplication.activate both
+    no-op; clicks and focus-based key injection land in whatever app IS
+    frontmost). Posting to the pid bypasses all of that — verified
+    end-to-end with the Cmd+W warp hotkey and with SPACE skipping the crack
+    intro. Requires Accessibility trust for the calling process.
     """
     if keyname not in KEYCODES:
         raise SystemExit(f'unknown key {keyname!r}; use {sorted(KEYCODES)}')
     pid = session_pid()
     if not pid:
         raise RuntimeError('no live session; run boot first')
-    import Quartz
+    cg = _coregraphics()
     code = KEYCODES[keyname]
-    src = Quartz.CGEventSourceCreate(Quartz.kCGEventSourceStateHIDSystemState)
-    ev = Quartz.CGEventCreateKeyboardEvent(src, code, action == 'down')
-    Quartz.CGEventPostToPid(pid, ev)
+    ev = cg.CGEventCreateKeyboardEvent(None, code, action == 'down')
+    if not ev:
+        raise RuntimeError(f'CGEventCreateKeyboardEvent returned NULL '
+                           f'for {keyname!r} (code {code})')
+    try:
+        cg.CGEventPostToPid(pid, ev)
+    finally:
+        cg.CFRelease(ev)
     log(f'key {action}: {keyname}')
 
 
