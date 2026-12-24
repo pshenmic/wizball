@@ -1,4 +1,5 @@
 mod assets;
+mod audio;
 mod cat;
 mod entities;
 mod input;
@@ -11,6 +12,7 @@ mod scroll;
 mod spr_rects;
 mod video;
 
+use macroquad::audio::{load_sound_from_bytes, play_sound, play_sound_once, PlaySoundParams, Sound};
 use macroquad::prelude::*;
 use video::{Frame, SCREEN_H, SCREEN_W};
 
@@ -35,6 +37,28 @@ async fn main() {
         .cloned();
 
     assets::init().await;
+
+    // --- Audio ---
+    let title_sound = {
+        let pcm = audio::tunes::title();
+        let wav = audio::wav_bytes(&pcm);
+        load_sound_from_bytes(&wav).await.expect("title tune")
+    };
+    let game_sound = {
+        let pcm = audio::tunes::game();
+        let wav = audio::wav_bytes(&pcm);
+        load_sound_from_bytes(&wav).await.expect("game tune")
+    };
+    let mut sfx: std::collections::HashMap<audio::SfxId, Sound> = std::collections::HashMap::new();
+    for id in [audio::SfxId::Shoot, audio::SfxId::Hit, audio::SfxId::Collect,
+               audio::SfxId::Death, audio::SfxId::PhaseComplete]
+    {
+        let pcm = audio::sfx_pcm(id);
+        let wav = audio::wav_bytes(&pcm);
+        sfx.insert(id, load_sound_from_bytes(&wav).await.expect("sfx"));
+    }
+    // Play title tune in a loop
+    play_sound(&title_sound, PlaySoundParams { looped: true, volume: 0.3 });
 
     // Load terrain texture
     let terrain_img = load_texture("assets/terrain_level1.png")
@@ -103,6 +127,9 @@ async fn main() {
             if mode == cat::ControlMode::Wiz && joy.fire && !prev_fire {
                 let dir = if ball.spin >= 0.0 { 1.0 } else { -1.0 };
                 entities::fire_bullet(&mut bullets, &ball, dir);
+                if let Some(s) = sfx.get(&audio::SfxId::Shoot) {
+                    play_sound_once(s);
+                }
             }
             prev_fire = joy.fire;
 
@@ -146,6 +173,11 @@ async fn main() {
                 let e = enemies[ei];
                 score::award(&mut sc, score::ScoreEvent::Alien(e.kind.points()));
                 entities::spawn_drops(&mut droplets, &e);
+            }
+            if !kill_enemies.is_empty() {
+                if let Some(s) = sfx.get(&audio::SfxId::Hit) {
+                    play_sound_once(s);
+                }
             }
 
             // Step droplets
