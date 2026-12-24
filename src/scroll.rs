@@ -7,7 +7,7 @@
 //! is effectively zero-width for the ball itself, but the camera needs
 //! clamping to level bounds.
 
-use crate::levels::{self, LevelData};
+use crate::levels::LevelData;
 use crate::video::{SCREEN_H, SCREEN_W};
 use macroquad::prelude::*;
 

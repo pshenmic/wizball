@@ -2,11 +2,15 @@ mod assets;
 mod audio;
 mod cat;
 mod entities;
+mod game;
+mod hud;
 mod input;
 mod levels;
 mod paint;
 mod palette;
 mod physics;
+mod repaint;
+mod scenes;
 mod score;
 mod scroll;
 mod spr_rects;
@@ -14,7 +18,7 @@ mod video;
 
 use macroquad::audio::{load_sound_from_bytes, play_sound, play_sound_once, PlaySoundParams, Sound};
 use macroquad::prelude::*;
-use video::{Frame, SCREEN_H, SCREEN_W};
+use video::Frame;
 
 fn window_conf() -> Conf {
     Conf {
@@ -49,14 +53,20 @@ async fn main() {
         let wav = audio::wav_bytes(&pcm);
         load_sound_from_bytes(&wav).await.expect("game tune")
     };
-    let mut sfx: std::collections::HashMap<audio::SfxId, Sound> = std::collections::HashMap::new();
-    for id in [audio::SfxId::Shoot, audio::SfxId::Hit, audio::SfxId::Collect,
-               audio::SfxId::Death, audio::SfxId::PhaseComplete]
-    {
+    let mut sfx: std::collections::HashMap<audio::SfxId, Sound> =
+        std::collections::HashMap::new();
+    for id in [
+        audio::SfxId::Shoot,
+        audio::SfxId::Hit,
+        audio::SfxId::Collect,
+        audio::SfxId::Death,
+        audio::SfxId::PhaseComplete,
+    ] {
         let pcm = audio::sfx_pcm(id);
         let wav = audio::wav_bytes(&pcm);
         sfx.insert(id, load_sound_from_bytes(&wav).await.expect("sfx"));
     }
+
     // Play title tune in a loop
     play_sound(&title_sound, PlaySoundParams { looped: true, volume: 0.3 });
 
@@ -67,210 +77,92 @@ async fn main() {
     terrain_img.set_filter(FilterMode::Nearest);
 
     let level = &levels::LEVEL1;
-    let mut cam = scroll::Camera { x: 0.0 };
-
     let frame = Frame::new();
     let mut acc = 0.0;
     let mut shot_done = screenshot_path.is_none();
-    // Start ball at the first terrain column with ground (x≈50)
-    let start_x = 50.0;
-    let mut ball = physics::Ball::grounded(start_x);
-    ball.y = levels::ground_y(level, ball.x);
 
-    // --- Entity state ---
-    let mut enemies: Vec<entities::Enemy> = Vec::new();
-    let mut bullets: Vec<entities::Bullet> = Vec::new();
-    let mut droplets: Vec<entities::Droplet> = Vec::new();
-    let mut sc = score::Score::new();
-    let mut prev_fire = false;
+    // --- Game state ---
+    let mut g = game::GameState::new_game();
+    g.scene = game::Scene::Title;
 
-    // --- Catellite + cauldrons ---
-    let cauldron_positions = [
-        paint::CauldronPos { x: 30.0, y: 160.0 },
-        paint::CauldronPos { x: 70.0, y: 160.0 },
-        paint::CauldronPos { x: 110.0, y: 160.0 },
-    ];
-    let mut cauldrons = paint::Cauldrons::new();
-    let mut cat = cat::Cat { x: ball.x, y: ball.y - 20.0, carrying: None, active: true };
-
-    // Spawn level-1 enemies at fixed positions
-    for &(ex, kind) in &[
-        (200.0f32, entities::EnemyKind::Planet),
-        (350.0, entities::EnemyKind::Rocket),
-        (500.0, entities::EnemyKind::Planet),
-        (650.0, entities::EnemyKind::Rocket),
-        (800.0, entities::EnemyKind::Planet),
-    ] {
-        let gy = levels::ground_y(level, ex);
-        let ey = if kind == entities::EnemyKind::Planet {
-            gy - 30.0
-        } else {
-            gy - 50.0
-        };
-        enemies.push(entities::Enemy { kind, x: ex, y: ey, t: 0, alive: true });
-    }
+    // Track which music is playing for scene transitions
+    let mut current_music = MusicTrack::Title;
 
     loop {
         acc += get_frame_time().min(0.25);
         while acc >= 1.0 / 50.0 {
-            let joy = input::read_p1();
-            let ground = levels::ground_y(level, ball.x);
-            physics::step_ball(&mut ball, joy, ground);
-
-            // Clamp ball to level bounds
-            ball.x = ball.x.clamp(10.0, level.width_px as f32 - 10.0);
-
-            // Control mode: fire held → cat control, else wiz control
-            let mode = cat::control_mode(joy.fire);
-
-            // Fire bullet on press edge (only in Wiz control mode)
-            if mode == cat::ControlMode::Wiz && joy.fire && !prev_fire {
-                let dir = if ball.spin >= 0.0 { 1.0 } else { -1.0 };
-                entities::fire_bullet(&mut bullets, &ball, dir);
-                if let Some(s) = sfx.get(&audio::SfxId::Shoot) {
-                    play_sound_once(s);
-                }
-            }
-            prev_fire = joy.fire;
-
-            // Step bullets
-            bullets.retain_mut(entities::step_bullet);
-
-            // Step enemies
-            for e in enemies.iter_mut() {
-                entities::step_enemy(e);
+            let mut joy = input::read_p1();
+            // Map Enter to fire for scene transitions (title/gameover)
+            if is_key_pressed(KeyCode::Enter) {
+                joy.fire = true;
             }
 
-            // Bullet-enemy collision
-            let mut kill_bullets: Vec<usize> = Vec::new();
-            let mut kill_enemies: Vec<usize> = Vec::new();
-            for (bi, bullet) in bullets.iter().enumerate() {
-                let brect = entities::Rect { x: bullet.x, y: bullet.y, w: 2.0, h: 2.0 };
-                for (ei, enemy) in enemies.iter().enumerate() {
-                    if !enemy.alive { continue; }
-                    let [ew, eh] = enemy.kind.size();
-                    let erect = entities::Rect {
-                        x: enemy.x - ew / 2.0,
-                        y: enemy.y - eh / 2.0,
-                        w: ew,
-                        h: eh,
-                    };
-                    if entities::overlap(&brect, &erect) {
-                        enemies[ei].alive = false;
-                        kill_enemies.push(ei);
-                        kill_bullets.push(bi);
-                        break;
+            let prev_scene = g.scene;
+            let events = game::step_game(&mut g, joy);
+
+            // Handle scene transitions for music
+            if prev_scene != g.scene {
+                match g.scene {
+                    game::Scene::Title => {
+                        if current_music != MusicTrack::Title {
+                            play_sound(&title_sound, PlaySoundParams { looped: true, volume: 0.3 });
+                            current_music = MusicTrack::Title;
+                        }
+                    }
+                    game::Scene::Playing => {
+                        if current_music != MusicTrack::Game {
+                            play_sound(&game_sound, PlaySoundParams { looped: true, volume: 0.3 });
+                            current_music = MusicTrack::Game;
+                        }
+                    }
+                    game::Scene::GameOver => {
+                        // Keep current music or stop — keep for simplicity
                     }
                 }
             }
-            // Remove hit bullets (reverse order to preserve indices)
-            kill_bullets.sort_unstable();
-            for &bi in kill_bullets.iter().rev() {
-                bullets.remove(bi);
-            }
-            // Award score + spawn drops for killed enemies
-            for &ei in &kill_enemies {
-                let e = enemies[ei];
-                score::award(&mut sc, score::ScoreEvent::Alien(e.kind.points()));
-                entities::spawn_drops(&mut droplets, &e);
-            }
-            if !kill_enemies.is_empty() {
-                if let Some(s) = sfx.get(&audio::SfxId::Hit) {
-                    play_sound_once(s);
+
+            // Handle SFX events
+            for ev in &events {
+                if let game::GameEvent::Sfx(id) = ev {
+                    if let Some(s) = sfx.get(id) {
+                        play_sound_once(s);
+                    }
                 }
             }
 
-            // Step droplets
-            for d in droplets.iter_mut() {
-                let dg = levels::ground_y(level, d.x);
-                entities::step_droplet(d, dg);
-            }
-
-            // Step cat (movement + pickup + delivery)
-            cat::step_cat(&mut cat, &joy, &mut droplets, &mut cauldrons, &cauldron_positions);
-
-            scroll::follow(&mut cam, ball.x, level.width_px);
             acc -= 1.0 / 50.0;
         }
 
+        // --- Render ---
         if atlas_mode {
             draw_atlas(&frame);
         } else {
-            // Render: terrain + enemies + bullets + droplets + ball
-            frame.begin();
-            clear_background(palette::C64[palette::BLACK]);
-
-            // Terrain strip
-            scroll::draw_terrain(&terrain_img, cam.x, level);
-
-            let spr = assets::sprites();
-
-            // Enemies (screen-space)
-            for e in enemies.iter().filter(|e| e.alive) {
-                let sx = e.x - cam.x;
-                if sx > -40.0 && sx < SCREEN_W as f32 + 40.0 {
-                    spr.draw_center(e.kind.sprite_name(), sx, e.y);
+            match g.scene {
+                game::Scene::Title => {
+                    frame.begin();
+                    scenes::title::draw();
+                    frame.present();
+                }
+                game::Scene::Playing => {
+                    let repaint_tex = repaint::terrain_variant(&terrain_img, g.repaint.shades_done);
+                    frame.begin();
+                    scenes::playing::draw(&scenes::playing::Ctx {
+                        g: &g,
+                        terrain: &terrain_img,
+                        repaint_terrain: &repaint_tex,
+                        level,
+                    });
+                    frame.present();
+                }
+                game::Scene::GameOver => {
+                    frame.begin();
+                    scenes::gameover::draw(&g.score);
+                    frame.present();
                 }
             }
-
-            // Bullets
-            for b in &bullets {
-                let sx = b.x - cam.x;
-                spr.draw_center("bullet", sx, b.y);
-            }
-
-            // Droplets (no sprite yet — draw as coloured rectangles)
-            for d in &droplets {
-                let sx = d.x - cam.x;
-                let color = match d.kind {
-                    entities::DropKind::Paint(paint::Primary::Red) => palette::C64[palette::RED],
-                    entities::DropKind::Paint(paint::Primary::Green) => palette::C64[palette::GREEN],
-                    entities::DropKind::Paint(paint::Primary::Blue) => palette::C64[palette::BLUE],
-                    entities::DropKind::Pearl => palette::C64[palette::WHITE],
-                };
-                draw_rectangle(sx - 1.5, d.y - 2.0, 3.0, 4.0, color);
-            }
-
-            // Cauldrons (world-space)
-            for pos in &cauldron_positions {
-                let sx = pos.x - cam.x;
-                if sx > -50.0 && sx < SCREEN_W as f32 + 50.0 {
-                    spr.draw_center("cauldron", sx, pos.y);
-                }
-            }
-
-            // Catellite
-            if cat.active {
-                let sx = cat.x - cam.x;
-                spr.draw_center("cat", sx, cat.y);
-            }
-
-            // Ball
-            let ball_screen_x = ball.x - cam.x;
-            let ball_name = if ball.on_ground() { "wizball_squash" } else { "wizball" };
-            let cy = ball.y - 9.5;
-            spr.draw_center(ball_name, ball_screen_x, cy);
-
-            // HUD debug text
-            let alive = enemies.iter().filter(|e| e.alive).count();
-            let carry = match cat.carrying {
-                Some(paint::Primary::Red) => "R",
-                Some(paint::Primary::Green) => "G",
-                Some(paint::Primary::Blue) => "B",
-                None => "-",
-            };
-            assets::draw_text(
-                &format!("{:.0} {:.1} {:5.0} E{} C{}:{} {} {}",
-                    ball.x, ball.y, sc.points, alive,
-                    cauldrons.red, cauldrons.green, cauldrons.blue, carry),
-                2.0,
-                2.0,
-                WHITE,
-            );
-            frame.present();
         }
 
-        // One-shot screenshot: read the render target after first present
+        // One-shot screenshot
         if !shot_done {
             if let Some(ref path) = screenshot_path {
                 let img = frame.texture().get_texture_data();
@@ -284,6 +176,12 @@ async fn main() {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum MusicTrack {
+    Title,
+    Game,
+}
+
 /// Atlas viewer: draws every sprite and font glyph at 4× scale on the
 /// 320×200 offscreen frame so you can visually verify the trace.
 fn draw_atlas(frame: &Frame) {
@@ -293,7 +191,6 @@ fn draw_atlas(frame: &Frame) {
     let spr = assets::sprites();
     let fnt = assets::font();
 
-    // Draw sprites with labels
     let mut y = 2.0;
     for &(name, [sx, sy, sw, sh]) in spr_rects::SPR_RECTS.iter() {
         draw_texture_ex(
@@ -309,19 +206,18 @@ fn draw_atlas(frame: &Frame) {
         );
         assets::draw_text(name, 2.0 + sw * 4.0 + 4.0, y + sh * 2.0 - 4.0, WHITE);
         y += sh * 4.0 + 4.0;
-        if y > SCREEN_H as f32 - 20.0 {
+        if y > video::SCREEN_H as f32 - 20.0 {
             break;
         }
     }
 
-    // Draw font glyphs in a grid, bottom half
-    let font_y_start = (SCREEN_H as f32 / 2.0).max(100.0);
+    let font_y_start = (video::SCREEN_H as f32 / 2.0).max(100.0);
     for (i, &(_, [gx, gy, gw, gh])) in spr_rects::FONT_RECTS.iter().enumerate() {
         let col = i % 16;
         let row = i / 16;
         let dx = col as f32 * 8.0;
         let dy = font_y_start + row as f32 * 8.0;
-        if dy + 8.0 > SCREEN_H as f32 {
+        if dy + 8.0 > video::SCREEN_H as f32 {
             break;
         }
         draw_texture_ex(
