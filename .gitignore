@@ -1,5 +1,7 @@
 /target
+/dist
 /.tmp
+/.idea
 /reference
 /.superpowers
 /.qwen
