@@ -162,7 +162,7 @@ async fn main() {
             }
         }
 
-        // One-shot screenshot of the 320x200 frame texture
+        // One-shot screenshot of the offscreen frame texture.
         if !shot_done {
             if let Some(ref path) = screenshot_path {
                 frame.texture().get_texture_data().export_png(path);
@@ -180,6 +180,7 @@ enum MusicTrack {
     Title,
     Game,
 }
+
 
 /// Atlas viewer: draws every sprite and font glyph at 4× scale on the
 /// 320×200 offscreen frame so you can visually verify the trace.

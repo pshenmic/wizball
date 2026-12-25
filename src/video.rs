@@ -44,40 +44,41 @@ impl Frame {
                 "video: render target mirrored (flip_x={}, flip_y={})",
                 frame.flip_x, frame.flip_y
             );
-            frame.apply_flip();
         }
+        frame.apply_flip();
         frame
     }
 
-    /// Mirror the frame by negating the camera zoom components (the display
-    /// rect camera already carries a negative y zoom; flipping a sign mirrors
-    /// the content about the frame centre).  Applied after orientation
-    /// detection so the stored texture is pre-flipped and the present blit
-    /// stays a plain positive draw.
+    /// The present blit puts the RT texture's GL row 0 (the frame's bottom
+    /// row) at the top of the destination, so the window shows the frame
+    /// vertically flipped.  Pre-flip the stored content about the frame
+    /// centre by negating the camera's y zoom — unless the driver already
+    /// mirrors y in the RT, in which case its mirror cancels the inherent
+    /// flip.  A driver x-mirror is cancelled by negating x.
     fn apply_flip(&mut self) {
         if self.flip_x {
             self.camera.zoom.x = -self.camera.zoom.x;
         }
-        if self.flip_y {
+        if !self.flip_y {
             self.camera.zoom.y = -self.camera.zoom.y;
         }
     }
 
-    /// Some Windows GL drivers store render-target contents mirrored.
-    /// Draw a known marker into the target, read it back, and mirror the
-    /// present blit if it landed on the wrong side.  `WIZBALL_FLIP=x|y|xy`
+    /// Some GL drivers store render-target contents mirrored.  Draw a known
+    /// marker into the target and read it back to find out which axes are
+    /// mirrored, so `apply_flip` can cancel them.  `WIZBALL_FLIP=x|y|xy|none`
     /// forces the flags (diagnostics / testing).
     fn detect_orientation(&mut self) {
         if let Ok(f) = std::env::var("WIZBALL_FLIP") {
             self.flip_x = f.contains('x');
             self.flip_y = f.contains('y');
-            if self.flip_x || self.flip_y {
-                return;
-            }
+            return;
         }
         set_camera(&self.camera);
         clear_background(BLACK);
         draw_rectangle(0.0, 0.0, 4.0, 4.0, WHITE);
+        // Flush the batched draw into the target before reading it back.
+        set_default_camera();
         let img = self.target.texture.get_texture_data();
         let (w, h) = (img.width as i64, img.height as i64);
         let (mut sx, mut sy, mut n) = (0i64, 0i64, 0i64);
@@ -92,8 +93,12 @@ impl Frame {
             }
         }
         if n > 0 {
+            // Marker drawn at world (0,0) = frame top-left.  Readback row 0
+            // is the GL *bottom* row, so an unmirrored driver reports the
+            // marker near the last row; a small row index means the driver
+            // stored the target y-mirrored.  x has no such convention.
             self.flip_x = sx / n > w / 2;
-            self.flip_y = sy / n > h / 2;
+            self.flip_y = sy / n < h / 2;
         }
     }
 
